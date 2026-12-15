@@ -59,7 +59,7 @@ test("a long run sends Claude's reply when everything is idle", { options: OPTIO
   expect(seen.sent.length).toBe(0)
 
   await $.turn.complete(done('t1', 'All done.'))
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
   expect(seen.sent[0]!.url).toBe('https://api.telegram.org/botTEST:TOKEN/sendMessage')
   expect(seen.sent[0]!.body.chat_id).toBe('42')
@@ -76,7 +76,7 @@ test('a short run sends nothing', { options: OPTIONS }, async ($, on) => {
   await $.turn.start({ text: 'go', turnId: 't1' })
   await clock.advance(5_000)
   await $.turn.complete(done('t1', 'quick'))
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.sent.length).toBe(0)
 })
 
@@ -88,7 +88,7 @@ test('a threshold of 0 reports every finish', { options: { ...OPTIONS, telegramM
   await $.turn.start({ text: 'go', turnId: 't1' })
   await clock.advance(1000)
   await $.turn.complete(done('t1', 'quick'))
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
 })
 
@@ -101,7 +101,7 @@ for (const missing of ['telegramBotToken', 'telegramChatId'] as const) {
     await $.turn.start({ text: 'go', turnId: 't1' })
     await clock.advance(90_000)
     await $.turn.complete(done('t1', 'All done.'))
-    await clock.advance(1500)
+    await clock.advance(3000)
     expect(seen.sent.length).toBe(0)
     expect(seen.toasts).toEqual([])
   })
@@ -120,7 +120,7 @@ test('a running subagent holds the message until it is done', { options: OPTIONS
   expect(seen.sent.length).toBe(0)
 
   agents = [agentRow('a1', 'completed')]
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
   expect(seen.sent[0]!.body.text).toBe('✅ run_status · 1m 34s\n\nStarted the agent.')
 })
@@ -151,7 +151,7 @@ test("a subagent's own turn is not the reply", { options: OPTIONS }, async ($, o
   await clock.advance(90_000)
   await $.turn.complete(done('main', 'main reply'))
   await $.turn.complete(done('sub1', 'sub report', { agentId: 'a1' }))
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
   expect(seen.sent[0]!.body.text.endsWith('main reply')).toBe(true)
 })
@@ -164,7 +164,7 @@ test('a run with no main reply sends nothing', { options: OPTIONS }, async ($, o
   await $.session.start(SESSION)
   await clock.advance(90_000)
   agents = []
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.sent.length).toBe(0)
 })
 
@@ -176,13 +176,13 @@ test('a later reply is a new run and a new message', { options: OPTIONS }, async
   await $.turn.start({ text: 'go', turnId: 't1' })
   await clock.advance(90_000)
   await $.turn.complete(done('t1', 'first'))
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
 
   await $.turn.start({ text: 'more', turnId: 't2' })
   await clock.advance(90_000)
   await $.turn.complete(done('t2', 'second'))
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.sent.length).toBe(2)
   expect(seen.sent[1]!.body.text).toBe('✅ run_status · 1m 30s\n\nsecond')
 })
@@ -195,7 +195,7 @@ test('an interrupted turn is marked', { options: OPTIONS }, async ($, on) => {
   await $.turn.start({ text: 'go', turnId: 't1' })
   await clock.advance(90_000)
   await $.turn.complete(done('t1', 'partial', { isAborted: true, reason: 'aborted' as const }))
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
   expect(seen.sent[0]!.body.text.startsWith('⏹ run_status')).toBe(true)
 })
@@ -208,7 +208,7 @@ test('a refused send raises one toast without the token', { options: OPTIONS }, 
   await $.turn.start({ text: 'go', turnId: 't1' })
   await clock.advance(90_000)
   await $.turn.complete(done('t1', 'x'.repeat(9000)))
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
   expect(seen.toasts).toEqual(['busy-dancer: Telegram send failed (401)'])
 })
@@ -222,6 +222,30 @@ test('a network failure raises a toast without the token', { options: OPTIONS },
   await $.turn.start({ text: 'go', turnId: 't1' })
   await clock.advance(90_000)
   await $.turn.complete(done('t1', 'All done.'))
-  await clock.advance(1500)
+  await clock.advance(3000)
   expect(seen.toasts).toEqual(['busy-dancer: Telegram send failed (network error)'])
+})
+
+test('a follow-up reply right after an agent finishes is the one reported', { options: OPTIONS }, async ($, on) => {
+  // Between a background agent finishing and Claude's follow-up turn starting,
+  // nothing is busy for a moment. That gap is not the end of the run.
+  const clock = mock.clock(on)
+  let agents = [agentRow('a1', 'running')]
+  const seen = fakeEngine(on, () => agents)
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', 'Started the agent.'))
+  await clock.advance(1000)
+
+  agents = [agentRow('a1', 'completed')]
+  await clock.advance(1000)
+  await $.turn.start({ text: 'agent finished', turnId: 't2' })
+  await clock.advance(5000)
+  await $.turn.complete(done('t2', 'Final report.'))
+  await clock.advance(3000)
+
+  expect(seen.sent.length).toBe(1)
+  expect(seen.sent[0]!.body.text.endsWith('Final report.')).toBe(true)
 })

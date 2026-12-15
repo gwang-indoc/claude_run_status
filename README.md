@@ -7,7 +7,7 @@
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757?style=flat-square)](https://github.com/gwang-indoc/claude_run_status)
 [![Version](https://img.shields.io/badge/version-0.4.0-blue?style=flat-square)](.claude-plugin/plugin.json)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey?style=flat-square&logo=apple)](#-requirements)
-[![Tests](https://img.shields.io/badge/tests-25%20passing-brightgreen?style=flat-square)](tests/busy.test.ts)
+[![Tests](https://img.shields.io/badge/tests-26%20passing-brightgreen?style=flat-square)](tests/busy.test.ts)
 
 ```
  💃 ♪      Claude is working · 2 subagents · ☕ screen kept awake
@@ -93,6 +93,7 @@ Then run `/reload-plugins`.
 Good to know:
 
 - The message is the reply of the main conversation. If Claude answers again later because a background agent finished, that is a new run and a new message.
+- It waits until everything has been idle for two seconds, so the short gap between a background agent finishing and Claude's follow-up reply doesn't count as done.
 - A stopped run is headed `⏹` instead of `✅`.
 - Long replies are split at line breaks into messages of up to 4,000 characters, three at most; the rest is cut with `… (truncated)`.
 - If Telegram refuses a message you get a small on-screen notice. Claude is never held up by it.

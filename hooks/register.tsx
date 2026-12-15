@@ -45,6 +45,11 @@ let project = ''
 // in it (null until there is one).
 let runStart: number | null = null
 let lastReply: { answer: string; isAborted: boolean } | null = null
+// When the run was first seen idle (null while busy). The run is over only
+// once idle has held for IDLE_HOLD_MS: between a background agent finishing and
+// Claude's follow-up turn starting nothing is busy, and that is not the end.
+let idleSince: number | null = null
+const IDLE_HOLD_MS = 2000
 
 async function drain($: EngineInterface, child: Child) {
   // The loop is the child's life: drain it until it exits or we return() it.
@@ -91,15 +96,27 @@ async function pollAgents($: EngineInterface) {
   }
 }
 
-// The busy → idle edge: everything is done, so report the run.
-async function finishRun($: EngineInterface) {
+// Idle, with a run open: once idle has held, the run is over; report it.
+async function settleRun($: EngineInterface) {
+  if (runStart === null) {
+    // No run (a reload mid-turn): a reply with no start has nothing to head it.
+    lastReply = null
+    return
+  }
+  const now = await $.clock.now()
   if (runStart === null) return
-  const started = runStart
+  if (idleSince === null) {
+    idleSince = now
+    return
+  }
+  if (now - idleSince < IDLE_HOLD_MS) return
+  // The run ended when it went idle, not when the hold ran out.
+  const durationMs = idleSince - runStart
   const reply = lastReply
   runStart = null
   lastReply = null
+  idleSince = null
   if (reply === null || telegram.token === '' || telegram.chatId === '') return
-  const durationMs = (await $.clock.now()) - started
   if (durationMs < telegram.minMs) return
   // Not awaited: Telegram being slow or down must never hold the tick.
   void sendTelegram($, telegram, buildMessages({ project, durationMs, ...reply }))
@@ -110,8 +127,12 @@ async function onTick($: EngineInterface) {
   if (tick % AGENT_POLL_EVERY === 0) await pollAgents($)
 
   const isBusy = mainTurns.size > 0 || agents > 0
-  if (isBusy && runStart === null) runStart = await $.clock.now()
-  if (!isBusy) await finishRun($)
+  if (isBusy) {
+    idleSince = null
+    if (runStart === null) runStart = await $.clock.now()
+  } else {
+    await settleRun($)
+  }
   if (isBusy && caffeinate === null) startCaffeinate($)
   if (!isBusy && caffeinate !== null) stopCaffeinate()
 
@@ -142,6 +163,7 @@ export const register: Register = (on, options) => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       mainTurns.add(e.turnId)
+      idleSince = null
       if (runStart === null) runStart = await $.clock.now()
     }
     return next(e)
@@ -163,6 +185,7 @@ export const register: Register = (on, options) => {
     agents = 0
     runStart = null
     lastReply = null
+    idleSince = null
     stopCaffeinate()
     setStatus($, undefined)
     return next(e)

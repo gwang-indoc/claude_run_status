@@ -58,6 +58,10 @@ without duplicating logic.
 
 - **Run:** starts when the mod goes idle → busy, ends when it goes busy → idle
   (the same edge that stops `caffeinate`).
+- **Idle must hold:** the run is over only once idle has held for 2 seconds;
+  busy again inside that window continues the same run. The duration is
+  measured to the moment idle began. (Added after review: an agent finishing
+  just before Claude's follow-up turn would otherwise report the stale reply.)
 - **Reply:** the `answer` of the most recent main-conversation `turn.complete`
   (no `agentId`) during the run. Subagent turns are ignored. If Claude replies
   again later because a background agent finished, that is a new run and a new
