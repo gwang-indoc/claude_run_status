@@ -1,6 +1,27 @@
 {
   "name": "busy-dancer",
-  "version": "0.3.4",
-  "description": "Dances above the prompt and runs `caffeinate -d -i` while Claude or any subagent is working",
-  "types": "./types/index.d.ts"
+  "version": "0.4.0",
+  "description": "Dances above the prompt and runs `caffeinate -d -i` while Claude or any subagent is working, then sends Claude's reply to Telegram when everything is done",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "telegramBotToken": {
+      "type": "string",
+      "title": "Telegram bot token",
+      "description": "From @BotFather. Leave empty to turn Telegram messages off.",
+      "sensitive": true,
+      "default": ""
+    },
+    "telegramChatId": {
+      "type": "string",
+      "title": "Telegram chat ID",
+      "description": "The chat the bot messages when Claude finishes.",
+      "default": ""
+    },
+    "telegramMinSeconds": {
+      "type": "number",
+      "title": "Telegram: shortest run to report (seconds)",
+      "description": "0 reports every finish.",
+      "default": 60
+    }
+  }
 }

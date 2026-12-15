@@ -1,0 +1,227 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { AgentInfo, HttpResponse, On } from 'claude-code'
+
+type Sent = { url: string; body: { chat_id: string; text: string; parse_mode?: string } }
+type Seen = { sent: Sent[]; toasts: string[] }
+
+const OK: HttpResponse = { status: 200, ok: true, headers: {}, text: '{"ok":true}' }
+
+// The engine's side, with Telegram's end of the wire and the toasts recorded.
+function fakeEngine(on: On, agents: () => AgentInfo[], reply: () => HttpResponse | Error = () => OK): Seen {
+  const seen: Seen = { sent: [], toasts: [] }
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_$, e) => ({ text: e.answer }))
+  on('agent.list', () => ({ value: agents() }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', (_$, e) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('process.spawn', async function* (_$, _e, next) {
+    await new Promise<void>(resolve => {
+      if (next.signal.aborted) resolve()
+      else next.signal.addEventListener('abort', () => resolve())
+    })
+    return { value: { code: null, signal: 'SIGTERM' } }
+  })
+  on('http.fetch', (_$, e) => {
+    seen.sent.push({ url: e.url, body: JSON.parse(e.init?.body ?? '{}') })
+    const r = reply()
+    if (r instanceof Error) throw r
+    return { value: r }
+  })
+  return seen
+}
+
+function agentRow(id: string, status: AgentInfo['status']): AgentInfo {
+  return { id, description: 'work', type: 'general-purpose', status } as AgentInfo
+}
+
+const OPTIONS = { telegramBotToken: 'TEST:TOKEN', telegramChatId: '42', telegramMinSeconds: 60 }
+const SESSION = { cwd: '/Users/me/run_status', surface: 'terminal' as const, isInteractive: true }
+const done = (turnId: string, answer: string, extra: object = {}) => ({
+  answer,
+  durationMs: 10,
+  isAborted: false,
+  turnId,
+  reason: 'answer' as const,
+  ...extra,
+})
+
+test("a long run sends Claude's reply when everything is idle", { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(90_000)
+  expect(seen.sent.length).toBe(0)
+
+  await $.turn.complete(done('t1', 'All done.'))
+  await clock.advance(1500)
+  expect(seen.sent.length).toBe(1)
+  expect(seen.sent[0]!.url).toBe('https://api.telegram.org/botTEST:TOKEN/sendMessage')
+  expect(seen.sent[0]!.body.chat_id).toBe('42')
+  expect(seen.sent[0]!.body.text).toBe('✅ run_status · 1m 30s\n\nAll done.')
+  expect(seen.sent[0]!.body.parse_mode).toBeUndefined()
+  expect(seen.toasts).toEqual([])
+})
+
+test('a short run sends nothing', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(5_000)
+  await $.turn.complete(done('t1', 'quick'))
+  await clock.advance(1500)
+  expect(seen.sent.length).toBe(0)
+})
+
+test('a threshold of 0 reports every finish', { options: { ...OPTIONS, telegramMinSeconds: 0 } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(1000)
+  await $.turn.complete(done('t1', 'quick'))
+  await clock.advance(1500)
+  expect(seen.sent.length).toBe(1)
+})
+
+for (const missing of ['telegramBotToken', 'telegramChatId'] as const) {
+  test(`nothing is sent without ${missing}`, { options: { ...OPTIONS, [missing]: '' } }, async ($, on) => {
+    const clock = mock.clock(on)
+    const seen = fakeEngine(on, () => [])
+
+    await $.session.start(SESSION)
+    await $.turn.start({ text: 'go', turnId: 't1' })
+    await clock.advance(90_000)
+    await $.turn.complete(done('t1', 'All done.'))
+    await clock.advance(1500)
+    expect(seen.sent.length).toBe(0)
+    expect(seen.toasts).toEqual([])
+  })
+}
+
+test('a running subagent holds the message until it is done', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  let agents = [agentRow('a1', 'running')]
+  const seen = fakeEngine(on, () => agents)
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', 'Started the agent.'))
+  await clock.advance(3000)
+  expect(seen.sent.length).toBe(0)
+
+  agents = [agentRow('a1', 'completed')]
+  await clock.advance(1500)
+  expect(seen.sent.length).toBe(1)
+  expect(seen.sent[0]!.body.text).toBe('✅ run_status · 1m 34s\n\nStarted the agent.')
+})
+
+test('a subagent started during the turn holds the message', { options: OPTIONS }, async ($, on) => {
+  // The agent list is polled once a second: an agent started just before the
+  // main turn ends must not slip through as "nothing left running".
+  const clock = mock.clock(on)
+  let agents: AgentInfo[] = []
+  const seen = fakeEngine(on, () => agents)
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(90_000)
+  agents = [agentRow('a1', 'running')]
+  await $.turn.complete(done('t1', 'Started the agent.'))
+  await clock.advance(500)
+  expect(seen.sent.length).toBe(0)
+})
+
+test("a subagent's own turn is not the reply", { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 'main' })
+  await $.turn.start({ text: 'sub', turnId: 'sub1', agentId: 'a1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('main', 'main reply'))
+  await $.turn.complete(done('sub1', 'sub report', { agentId: 'a1' }))
+  await clock.advance(1500)
+  expect(seen.sent.length).toBe(1)
+  expect(seen.sent[0]!.body.text.endsWith('main reply')).toBe(true)
+})
+
+test('a run with no main reply sends nothing', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  let agents = [agentRow('a1', 'running')]
+  const seen = fakeEngine(on, () => agents)
+
+  await $.session.start(SESSION)
+  await clock.advance(90_000)
+  agents = []
+  await clock.advance(1500)
+  expect(seen.sent.length).toBe(0)
+})
+
+test('a later reply is a new run and a new message', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', 'first'))
+  await clock.advance(1500)
+  expect(seen.sent.length).toBe(1)
+
+  await $.turn.start({ text: 'more', turnId: 't2' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t2', 'second'))
+  await clock.advance(1500)
+  expect(seen.sent.length).toBe(2)
+  expect(seen.sent[1]!.body.text).toBe('✅ run_status · 1m 30s\n\nsecond')
+})
+
+test('an interrupted turn is marked', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', 'partial', { isAborted: true, reason: 'aborted' as const }))
+  await clock.advance(1500)
+  expect(seen.sent.length).toBe(1)
+  expect(seen.sent[0]!.body.text.startsWith('⏹ run_status')).toBe(true)
+})
+
+test('a refused send raises one toast without the token', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [], () => ({ status: 401, ok: false, headers: {}, text: '' }))
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', 'x'.repeat(9000)))
+  await clock.advance(1500)
+  expect(seen.sent.length).toBe(1)
+  expect(seen.toasts).toEqual(['busy-dancer: Telegram send failed (401)'])
+})
+
+test('a network failure raises a toast without the token', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const refused = new Error('connect ECONNREFUSED https://api.telegram.org/botTEST:TOKEN/sendMessage')
+  const seen = fakeEngine(on, () => [], () => refused)
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', 'All done.'))
+  await clock.advance(1500)
+  expect(seen.toasts).toEqual(['busy-dancer: Telegram send failed (network error)'])
+})

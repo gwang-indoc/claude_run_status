@@ -1,3 +1,5 @@
+import type { EngineInterface } from 'claude-code'
+
 // Telegram refuses a message over 4096 characters; the margin is for safety.
 export const CHUNK_LIMIT = 4000
 export const MAX_CHUNKS = 3
@@ -51,4 +53,36 @@ export function buildMessages(run: FinishedRun): string[] {
     }
   }
   return chunks
+}
+
+export type TelegramConfig = { token: string; chatId: string }
+
+// Sends the texts in order and stops at the first one Telegram refuses.
+// Never rejects, and never puts the caught error in a message: its text can
+// carry the request URL, and the URL carries the bot token.
+export async function sendTelegram($: EngineInterface, cfg: TelegramConfig, texts: readonly string[]): Promise<void> {
+  let failure: string | null = null
+  try {
+    for (const text of texts) {
+      const res = await $.http.fetch(`https://api.telegram.org/bot${cfg.token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chat_id: cfg.chatId, text, disable_web_page_preview: true }),
+      })
+      if (!res.ok) {
+        failure = String(res.status)
+        break
+      }
+    }
+  } catch {
+    failure = 'network error'
+  }
+  if (failure === null) return
+  const message = `busy-dancer: Telegram send failed (${failure})`
+  try {
+    $.ui.toast(message)
+    $.ui.log(message, { to: 'debug' })
+  } catch {
+    // nowhere left to say it
+  }
 }

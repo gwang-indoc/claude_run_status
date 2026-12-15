@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, ProcessSpawnChunk, ProcessSpawnResult, Register } from 'claude-code'
 
 import type { BusyView } from '../types'
+import { buildMessages, sendTelegram } from './telegram'
 
 const IDLE: BusyView = { isBusy: false, frame: 0, agents: 0, isAwake: false }
 const view = atom({ plugin: 'busy-dancer', key: 'view' } as const, IDLE)
@@ -33,6 +34,17 @@ let bandRows = 1
 let statusText: string | undefined | null = null
 let caffeinate: Child | null = null
 let stopTimer: (() => void) | null = null
+
+// Telegram: where a finished run is reported, from the plugin's settings.
+// An empty token or chat ID turns it off.
+let telegram = { token: '', chatId: '', minMs: 60_000 }
+// The session folder's name, which heads the message.
+let project = ''
+// A run is one stretch of busy: from idle to busy and back. `runStart` is when
+// it began (null while idle); `lastReply` the main conversation's latest answer
+// in it (null until there is one).
+let runStart: number | null = null
+let lastReply: { answer: string; isAborted: boolean } | null = null
 
 async function drain($: EngineInterface, child: Child) {
   // The loop is the child's life: drain it until it exits or we return() it.
@@ -71,17 +83,35 @@ function setStatus($: EngineInterface, text: string | undefined) {
   $.ui.status(text)
 }
 
+async function pollAgents($: EngineInterface) {
+  try {
+    agents = (await $.agent.list()).filter(a => BUSY_AGENT.has(a.status)).length
+  } catch {
+    // keep the last count
+  }
+}
+
+// The busy → idle edge: everything is done, so report the run.
+async function finishRun($: EngineInterface) {
+  if (runStart === null) return
+  const started = runStart
+  const reply = lastReply
+  runStart = null
+  lastReply = null
+  if (reply === null || telegram.token === '' || telegram.chatId === '') return
+  const durationMs = (await $.clock.now()) - started
+  if (durationMs < telegram.minMs) return
+  // Not awaited: Telegram being slow or down must never hold the tick.
+  void sendTelegram($, telegram, buildMessages({ project, durationMs, ...reply }))
+}
+
 async function onTick($: EngineInterface) {
   tick += 1
-  if (tick % AGENT_POLL_EVERY === 0) {
-    try {
-      agents = (await $.agent.list()).filter(a => BUSY_AGENT.has(a.status)).length
-    } catch {
-      // keep the last count
-    }
-  }
+  if (tick % AGENT_POLL_EVERY === 0) await pollAgents($)
 
   const isBusy = mainTurns.size > 0 || agents > 0
+  if (isBusy && runStart === null) runStart = await $.clock.now()
+  if (!isBusy) await finishRun($)
   if (isBusy && caffeinate === null) startCaffeinate($)
   if (!isBusy && caffeinate !== null) stopCaffeinate()
 
@@ -92,28 +122,47 @@ async function onTick($: EngineInterface) {
   setStatus($, isBusy && bandRows < 1 ? `${FRAMES[next.frame]} ${label(next)}` : undefined)
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  const minSeconds = Number(options.telegramMinSeconds ?? 60)
+  telegram = {
+    token: String(options.telegramBotToken ?? '').trim(),
+    chatId: String(options.telegramChatId ?? '').trim(),
+    minMs: (Number.isFinite(minSeconds) ? minSeconds : 60) * 1000,
+  }
+
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    project = e.cwd.split('/').filter(Boolean).at(-1) ?? e.cwd
     stopTimer?.()
     const timer = $.clock.every(TICK_MS, () => void onTick($))
     stopTimer = () => timer.cancel()
     return started
   })
 
-  on('turn.start', ($, e, next) => {
-    if (e.agentId === undefined) mainTurns.add(e.turnId)
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      mainTurns.add(e.turnId)
+      if (runStart === null) runStart = await $.clock.now()
+    }
     return next(e)
   })
 
-  on('turn.complete', ($, e, next) => {
-    if (e.agentId === undefined) mainTurns.delete(e.turnId)
+  on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      lastReply = { answer: e.answer, isAborted: e.isAborted }
+      // Count the agents before letting go of the turn: one it started in its
+      // last second is not in the polled count yet, and the run isn't over.
+      await pollAgents($)
+      mainTurns.delete(e.turnId)
+    }
     return next(e)
   })
 
   on('session.end', ($, e, next) => {
     mainTurns.clear()
     agents = 0
+    runStart = null
+    lastReply = null
     stopCaffeinate()
     setStatus($, undefined)
     return next(e)

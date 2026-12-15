@@ -2,18 +2,18 @@
 
 # 💃 busy-dancer
 
-**A Claude Code mod that dances while Claude works — and keeps your Mac awake until it's done.**
+**A Claude Code mod that dances while Claude works, keeps your Mac awake until it's done — and can message you on Telegram when it is.**
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757?style=flat-square)](https://github.com/gwang-indoc/claude_run_status)
-[![Version](https://img.shields.io/badge/version-0.3.4-blue?style=flat-square)](.claude-plugin/plugin.json)
+[![Version](https://img.shields.io/badge/version-0.4.0-blue?style=flat-square)](.claude-plugin/plugin.json)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey?style=flat-square&logo=apple)](#-requirements)
-[![Tests](https://img.shields.io/badge/tests-6%20passing-brightgreen?style=flat-square)](tests/busy.test.ts)
+[![Tests](https://img.shields.io/badge/tests-25%20passing-brightgreen?style=flat-square)](tests/busy.test.ts)
 
 ```
  💃 ♪      Claude is working · 2 subagents · ☕ screen kept awake
 ```
 
-[Install](#-install) · [How it works](#%EF%B8%8F-how-it-works) · [Develop](#%EF%B8%8F-develop) · [FAQ](#-faq)
+[Install](#-install) · [How it works](#%EF%B8%8F-how-it-works) · [Telegram](#-telegram) · [Develop](#%EF%B8%8F-develop) · [FAQ](#-faq)
 
 </div>
 
@@ -27,7 +27,8 @@
 | 🤖 | **Subagent aware** — counts running subagents, including background ones that outlive the main reply |
 | ☕ | **No more locked screens** — runs `caffeinate -d -i` while busy so the display stays on and the Mac won't idle-sleep |
 | 🧹 | **Cleans up after itself** — the dancer and `caffeinate` both stop within about a second of everything going idle |
-| 🪶 | **Zero config** — one install line, nothing to set |
+| 📨 | **Telegram message when it's all done** — Claude's final reply on your phone once nothing is left running |
+| 🪶 | **Zero config to dance** — one install line; Telegram is optional |
 
 ## 📦 Install
 
@@ -67,6 +68,35 @@ flowchart LR
 - **Short terminals** — when the band above the prompt has no room (a short window with a tall status line), the dancer shows on the line under the prompt instead.
 - **Keep-awake** — `caffeinate -d -i` starts the moment anything is busy (`-d` keeps the display on, `-i` prevents idle sleep). It stops when everything goes idle, when the mod reloads, or when the session ends.
 
+## 📨 Telegram
+
+When everything goes idle — the main reply is done and no subagent or background agent is still working — the mod can send Claude's final reply to a Telegram chat:
+
+```
+✅ my-project · 4m 12s
+
+All 25 tests pass. I changed …
+```
+
+It is off until you fill in two settings. Open `/config` and find the busy-dancer rows:
+
+| Setting | Default | What it is |
+| --- | --- | --- |
+| **Telegram bot token** | empty | The token [@BotFather](https://t.me/BotFather) gave you. Kept in secure storage, never in this repo. |
+| **Telegram chat ID** | empty | The chat the bot writes to. |
+| **Telegram: shortest run to report (seconds)** | `60` | Runs shorter than this stay quiet. `0` reports every finish. |
+
+Then run `/reload-plugins`.
+
+**Finding your chat ID** — send your bot any message, then open `https://api.telegram.org/bot<token>/getUpdates` in a browser and read `message.chat.id`.
+
+Good to know:
+
+- The message is the reply of the main conversation. If Claude answers again later because a background agent finished, that is a new run and a new message.
+- A stopped run is headed `⏹` instead of `✅`.
+- Long replies are split at line breaks into messages of up to 4,000 characters, three at most; the rest is cut with `… (truncated)`.
+- If Telegram refuses a message you get a small on-screen notice. Claude is never held up by it.
+
 ## 📋 Requirements
 
 - **macOS** — `caffeinate` ships with it
@@ -87,9 +117,13 @@ claude plugin test .        # run the tests
 │   └── marketplace.json    # makes this repo installable
 ├── hooks/
 │   ├── hooks.json
-│   └── register.tsx        # all the logic
+│   ├── register.tsx        # busy tracking, dancer, keep-awake
+│   └── telegram.ts         # message text and the send
 ├── types/index.d.ts        # state contract
-└── tests/busy.test.ts
+└── tests/
+    ├── busy.test.ts
+    ├── telegram-text.test.ts
+    └── telegram.test.ts
 ```
 
 To ship a change: bump `version` in `.claude-plugin/plugin.json`, push, then run `claude plugin update busy-dancer@claude-run-status` and `/reload-plugins`.
