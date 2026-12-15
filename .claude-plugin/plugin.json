@@ -21,7 +21,7 @@
       "type": "number",
       "title": "Telegram: shortest run to report (seconds)",
       "description": "0 reports every finish.",
-      "default": 60
+      "default": 300
     },
     "telegramNotifyStart": {
       "type": "boolean",

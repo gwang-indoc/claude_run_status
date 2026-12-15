@@ -157,7 +157,7 @@ async function onTick($: EngineInterface) {
 }
 
 export const register: Register = (on, options) => {
-  const minSeconds = Number(options.telegramMinSeconds ?? 60)
+  const minSeconds = Number(options.telegramMinSeconds ?? 300)
   telegram = {
     token: String(options.telegramBotToken ?? '').trim(),
     chatId: String(options.telegramChatId ?? '').trim(),

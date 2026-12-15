@@ -84,7 +84,7 @@ It is off until you fill in two settings. Run `/plugin configure busy-dancer` to
 | --- | --- | --- |
 | **Telegram bot token** | empty | The token [@BotFather](https://t.me/BotFather) gave you. Kept in secure storage, never in this repo. |
 | **Telegram chat ID** | empty | The chat the bot writes to. |
-| **Telegram: shortest run to report (seconds)** | `60` | Runs shorter than this stay quiet. `0` reports every finish. |
+| **Telegram: shortest run to report (seconds)** | `300` | Runs shorter than this stay quiet. `0` reports every finish. |
 | **Telegram: message when Claude Code starts** | on | Sends `🚀 my-project · Claude Code started` each time a session starts. |
 
 Then restart Claude Code.
