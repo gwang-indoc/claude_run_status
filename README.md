@@ -78,7 +78,7 @@ When everything goes idle — the main reply is done and no subagent or backgrou
 All 25 tests pass. I changed …
 ```
 
-It is off until you fill in two settings. Open `/config` and find the busy-dancer rows:
+It is off until you fill in two settings. Run `/plugin configure busy-dancer` to set them — the token is a secret, so it does not appear in `/config`; the other two do:
 
 | Setting | Default | What it is |
 | --- | --- | --- |
@@ -86,7 +86,7 @@ It is off until you fill in two settings. Open `/config` and find the busy-dance
 | **Telegram chat ID** | empty | The chat the bot writes to. |
 | **Telegram: shortest run to report (seconds)** | `60` | Runs shorter than this stay quiet. `0` reports every finish. |
 
-Then run `/reload-plugins`.
+Then restart Claude Code.
 
 **Finding your chat ID** — send your bot any message, then open `https://api.telegram.org/bot<token>/getUpdates` in a browser and read `message.chat.id`.
 
