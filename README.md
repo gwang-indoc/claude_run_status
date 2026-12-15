@@ -5,9 +5,9 @@
 **A Claude Code mod that dances while Claude works, keeps your Mac awake until it's done — and can message you on Telegram when it is.**
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757?style=flat-square)](https://github.com/gwang-indoc/claude_run_status)
-[![Version](https://img.shields.io/badge/version-0.4.0-blue?style=flat-square)](.claude-plugin/plugin.json)
+[![Version](https://img.shields.io/badge/version-0.5.0-blue?style=flat-square)](.claude-plugin/plugin.json)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey?style=flat-square&logo=apple)](#-requirements)
-[![Tests](https://img.shields.io/badge/tests-26%20passing-brightgreen?style=flat-square)](tests/busy.test.ts)
+[![Tests](https://img.shields.io/badge/tests-31%20passing-brightgreen?style=flat-square)](tests/busy.test.ts)
 
 ```
  💃 ♪      Claude is working · 2 subagents · ☕ screen kept awake
@@ -78,13 +78,14 @@ When everything goes idle — the main reply is done and no subagent or backgrou
 All 25 tests pass. I changed …
 ```
 
-It is off until you fill in two settings. Run `/plugin configure busy-dancer` to set them — the token is a secret, so it does not appear in `/config`; the other two do:
+It is off until you fill in two settings. Run `/plugin configure busy-dancer` to set them — the token is a secret, so it does not appear in `/config`; the others do:
 
 | Setting | Default | What it is |
 | --- | --- | --- |
 | **Telegram bot token** | empty | The token [@BotFather](https://t.me/BotFather) gave you. Kept in secure storage, never in this repo. |
 | **Telegram chat ID** | empty | The chat the bot writes to. |
 | **Telegram: shortest run to report (seconds)** | `60` | Runs shorter than this stay quiet. `0` reports every finish. |
+| **Telegram: message when Claude Code starts** | on | Sends `🚀 my-project · Claude Code started` each time a session starts. |
 
 Then restart Claude Code.
 
@@ -94,6 +95,7 @@ Good to know:
 
 - The message is the reply of the main conversation. If Claude answers again later because a background agent finished, that is a new run and a new message.
 - It waits until everything has been idle for two seconds, so the short gap between a background agent finishing and Claude's follow-up reply doesn't count as done.
+- The start message is sent once a session, when a person is at the prompt: not for `claude -p` runs, and not again after `/reload-plugins`.
 - A stopped run is headed `⏹` instead of `✅`.
 - Long replies are split at line breaks into messages of up to 4,000 characters, three at most; the rest is cut with `… (truncated)`.
 - If Telegram refuses a message you get a small on-screen notice. Claude is never held up by it.

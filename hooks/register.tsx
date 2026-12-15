@@ -6,6 +6,9 @@ import { buildMessages, sendTelegram } from './telegram'
 
 const IDLE: BusyView = { isBusy: false, frame: 0, agents: 0, isAwake: false }
 const view = atom({ plugin: 'busy-dancer', key: 'view' } as const, IDLE)
+// Whether this session's start has been reported. Session state, not a module
+// variable: a reload runs session.start again, and that is not a restart.
+const startSent = atom({ plugin: 'busy-dancer', key: 'startSent' } as const, false)
 
 // She dances left and right, notes alternating.
 export const FRAMES = ['💃 ♪    ', ' 💃 ♫   ', '  💃 ♪  ', '   💃 ♫ ', '  💃 ♪  ', ' 💃 ♫   ']
@@ -37,7 +40,7 @@ let stopTimer: (() => void) | null = null
 
 // Telegram: where a finished run is reported, from the plugin's settings.
 // An empty token or chat ID turns it off.
-let telegram = { token: '', chatId: '', minMs: 60_000 }
+let telegram = { token: '', chatId: '', minMs: 60_000, notifyStart: true }
 // The session folder's name, which heads the message.
 let project = ''
 // A run is one stretch of busy: from idle to busy and back. `runStart` is when
@@ -122,6 +125,16 @@ async function settleRun($: EngineInterface) {
   void sendTelegram($, telegram, buildMessages({ project, durationMs, ...reply }))
 }
 
+// Reports that Claude Code started: once a session, and only one a person is at.
+async function announceStart($: EngineInterface, isInteractive: boolean) {
+  if (!telegram.notifyStart || !isInteractive) return
+  if (telegram.token === '' || telegram.chatId === '') return
+  if (await read($, startSent)) return
+  await update($, startSent, () => true)
+  // Not awaited: Telegram being slow or down must never hold the start.
+  void sendTelegram($, telegram, [`🚀 ${project} · Claude Code started`])
+}
+
 async function onTick($: EngineInterface) {
   tick += 1
   if (tick % AGENT_POLL_EVERY === 0) await pollAgents($)
@@ -149,6 +162,7 @@ export const register: Register = (on, options) => {
     token: String(options.telegramBotToken ?? '').trim(),
     chatId: String(options.telegramChatId ?? '').trim(),
     minMs: (Number.isFinite(minSeconds) ? minSeconds : 60) * 1000,
+    notifyStart: options.telegramNotifyStart !== false,
   }
 
   on('session.start', async ($, e, next) => {
@@ -157,6 +171,7 @@ export const register: Register = (on, options) => {
     stopTimer?.()
     const timer = $.clock.every(TICK_MS, () => void onTick($))
     stopTimer = () => timer.cancel()
+    await announceStart($, e.isInteractive)
     return started
   })
 

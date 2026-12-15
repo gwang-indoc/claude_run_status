@@ -38,7 +38,9 @@ function agentRow(id: string, status: AgentInfo['status']): AgentInfo {
   return { id, description: 'work', type: 'general-purpose', status } as AgentInfo
 }
 
-const OPTIONS = { telegramBotToken: 'TEST:TOKEN', telegramChatId: '42', telegramMinSeconds: 60 }
+// The start message is off here so each test counts only its finish messages.
+const OPTIONS = { telegramBotToken: 'TEST:TOKEN', telegramChatId: '42', telegramMinSeconds: 60, telegramNotifyStart: false }
+const START_ON = { ...OPTIONS, telegramNotifyStart: true }
 const SESSION = { cwd: '/Users/me/run_status', surface: 'terminal' as const, isInteractive: true }
 const done = (turnId: string, answer: string, extra: object = {}) => ({
   answer,
@@ -248,4 +250,54 @@ test('a follow-up reply right after an agent finishes is the one reported', { op
 
   expect(seen.sent.length).toBe(1)
   expect(seen.sent[0]!.body.text.endsWith('Final report.')).toBe(true)
+})
+
+test('starting Claude Code sends a start message', { options: START_ON }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await clock.advance(250)
+  expect(seen.sent.length).toBe(1)
+  expect(seen.sent[0]!.url).toBe('https://api.telegram.org/botTEST:TOKEN/sendMessage')
+  expect(seen.sent[0]!.body.chat_id).toBe('42')
+  expect(seen.sent[0]!.body.text).toBe('🚀 run_status · Claude Code started')
+})
+
+test('a reload in the same session does not send the start message again', { options: START_ON }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await $.session.start(SESSION)
+  await clock.advance(250)
+  expect(seen.sent.length).toBe(1)
+})
+
+test('a run with nobody at the prompt sends no start message', { options: START_ON }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start({ ...SESSION, surface: null, isInteractive: false })
+  await clock.advance(250)
+  expect(seen.sent.length).toBe(0)
+})
+
+test('the start message can be turned off', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await clock.advance(250)
+  expect(seen.sent.length).toBe(0)
+})
+
+test('no start message without a token', { options: { ...START_ON, telegramBotToken: '' } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await clock.advance(250)
+  expect(seen.sent.length).toBe(0)
+  expect(seen.toasts).toEqual([])
 })

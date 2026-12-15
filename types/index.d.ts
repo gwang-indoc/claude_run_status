@@ -7,6 +7,6 @@ export type BusyView = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'busy-dancer': { view: BusyView }
+    'busy-dancer': { view: BusyView; startSent: boolean }
   }
 }
