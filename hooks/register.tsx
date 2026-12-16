@@ -1,14 +1,17 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, ProcessSpawnChunk, ProcessSpawnResult, Register } from 'claude-code'
 
-import type { BusyView } from '../types'
+import type { BackgroundShell, BusyView } from '../types'
 import { completedMessage, sendTelegram, startedMessage } from './telegram'
 
-const IDLE: BusyView = { isBusy: false, frame: 0, agents: 0, isAwake: false }
+const IDLE: BusyView = { isBusy: false, frame: 0, agents: 0, shells: 0, isAwake: false }
 const view = atom({ plugin: 'busy-dancer', key: 'view' } as const, IDLE)
 // Whether this session's start has been reported. Session state, not a module
 // variable: a reload runs session.start again, and that is not a restart.
 const startSent = atom({ plugin: 'busy-dancer', key: 'startSent' } as const, false)
+// The main conversation's background shells still running. Session state, so a
+// reload in the middle of a long test run still knows to wait for it.
+const shellsAtom = atom({ plugin: 'busy-dancer', key: 'shells' } as const, [] as BackgroundShell[])
 
 // She dances left and right, notes alternating.
 export const FRAMES = ['💃 ♪    ', ' 💃 ♫   ', '  💃 ♪  ', '   💃 ♫ ', '  💃 ♪  ', ' 💃 ♫   ']
@@ -28,6 +31,8 @@ type Child = AsyncGenerator<ProcessSpawnChunk, ProcessSpawnResult>
 // (with agentId); those are left to agent.list, or they'd never be removed.
 const mainTurns = new Set<string>()
 let agents = 0
+// A copy of shellsAtom, read every tick; session.start reloads it.
+let shells: BackgroundShell[] = []
 let tick = 0
 // Rows the band last had. A short terminal with a tall status line leaves it
 // none, and the engine then draws nothing: the dancer moves to the status line.
@@ -79,10 +84,23 @@ function stopCaffeinate() {
   void child?.return(undefined as never)
 }
 
+async function setShells($: EngineInterface, next: BackgroundShell[]) {
+  shells = next
+  await update($, shellsAtom, () => next)
+}
+
+// A task notification ends the shells it names. Its text carries the task id
+// and the starting call's id; a shell it does not name keeps running.
+async function endShellsNamedIn($: EngineInterface, text: string) {
+  const left = shells.filter(s => !text.includes(s.taskId) && !(s.toolUseId !== '' && text.includes(s.toolUseId)))
+  if (left.length !== shells.length) await setShells($, left)
+}
+
 function label(v: BusyView) {
   const who = v.agents > 0 ? ` · ${v.agents} subagent${v.agents === 1 ? '' : 's'}` : ''
+  const sh = v.shells > 0 ? ` · ${v.shells} background shell${v.shells === 1 ? '' : 's'}` : ''
   const awake = v.isAwake ? ' · ☕ screen kept awake' : ''
-  return `Claude is working${who}${awake}`
+  return `Claude is working${who}${sh}${awake}`
 }
 
 function setStatus($: EngineInterface, text: string | undefined) {
@@ -139,7 +157,7 @@ async function onTick($: EngineInterface) {
   tick += 1
   if (tick % AGENT_POLL_EVERY === 0) await pollAgents($)
 
-  const isBusy = mainTurns.size > 0 || agents > 0
+  const isBusy = mainTurns.size > 0 || agents > 0 || shells.length > 0
   if (isBusy) {
     idleSince = null
     if (runStart === null) runStart = await $.clock.now()
@@ -151,7 +169,7 @@ async function onTick($: EngineInterface) {
 
   const current = await read($, view)
   if (!isBusy && !current.isBusy) return setStatus($, undefined)
-  const next = isBusy ? { isBusy, frame: tick % FRAMES.length, agents, isAwake: caffeinate !== null } : IDLE
+  const next = isBusy ? { isBusy, frame: tick % FRAMES.length, agents, shells: shells.length, isAwake: caffeinate !== null } : IDLE
   await update($, view, () => next)
   setStatus($, isBusy && bandRows < 1 ? `${FRAMES[next.frame]} ${label(next)}` : undefined)
 }
@@ -168,6 +186,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     project = e.cwd.split('/').filter(Boolean).at(-1) ?? e.cwd
+    shells = await read($, shellsAtom)
     stopTimer?.()
     const timer = $.clock.every(TICK_MS, () => void onTick($))
     stopTimer = () => timer.cancel()
@@ -195,9 +214,38 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('session.end', ($, e, next) => {
+  // A Bash call of the main conversation left running in the background: the
+  // run is not over until it reports back. A subagent's own shells are already
+  // in its `waiting` status.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const ran = await next(e)
+    const out = ran.result as { backgroundTaskId?: unknown; backgroundEndsWithFinalResponse?: unknown } | undefined
+    const taskId = out?.backgroundTaskId
+    if (e.agentId === undefined && typeof taskId === 'string' && taskId !== '' && out?.backgroundEndsWithFinalResponse !== true) {
+      if (!shells.some(s => s.taskId === taskId)) await setShells($, [...shells, { taskId, toolUseId: e.tool_use_id ?? '' }])
+    }
+    return ran
+  })
+
+  // Claude stopped one itself: it will not report back.
+  on('tool.call', { tool: 'TaskStop' }, async ($, e, next) => {
+    const ran = await next(e)
+    const id = e.task_id ?? e.shell_id
+    if (ran.deny === undefined && ran.isError !== true && id !== undefined) {
+      await setShells($, shells.filter(s => s.taskId !== id))
+    }
+    return ran
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    if (e.origin.kind === 'task-notification' && shells.length > 0) await endShellsNamedIn($, e.text)
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
     mainTurns.clear()
     agents = 0
+    await setShells($, [])
     runStart = null
     hasReply = false
     idleSince = null

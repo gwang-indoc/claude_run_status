@@ -65,12 +65,13 @@ flowchart LR
 
 - **Main conversation** — busy from the moment a turn starts until it completes, whether answered, interrupted or errored.
 - **Subagents** — the agent list is checked once a second; any agent that is `pending`, `running` or `waiting` (held on a background shell or its own subagents) counts.
+- **Background shells** — a command Claude runs in the background (an integration suite, a long build) keeps the run going until its notification reports back, or until Claude stops it. While one runs, Claude may say "I'll continue when it reports back": that is not the end.
 - **Short terminals** — when the band above the prompt has no room (a short window with a tall status line), the dancer shows on the line under the prompt instead.
 - **Keep-awake** — `caffeinate -d -i` starts the moment anything is busy (`-d` keeps the display on, `-i` prevents idle sleep). It stops when everything goes idle, when the mod reloads, or when the session ends.
 
 ## 📨 Telegram
 
-When everything goes idle — the main reply is done and no subagent or background agent is still working — the mod can send a short note to a Telegram chat:
+When everything goes idle — the main reply is done and no subagent, background agent or background shell is still working — the mod can send a short note to a Telegram chat:
 
 ```
 ✅ my-project · Claude Code completed

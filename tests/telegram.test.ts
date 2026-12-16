@@ -301,3 +301,85 @@ test('no start message without a token', { options: { ...START_ON, telegramBotTo
   expect(seen.sent.length).toBe(0)
   expect(seen.toasts).toEqual([])
 })
+
+// A Bash call answered as one left running in the background, as the engine does.
+function backgroundShells(on: On) {
+  on('tool.call', (_$, e) => {
+    if (e.tool === 'TaskStop') return { result: { message: 'stopped', task_id: e.task_id ?? '', task_type: 'local_bash' } } as never
+    const id = `bg-${e.tool_use_id}`
+    return { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: id } } as never
+  })
+}
+
+const notification = (taskId: string, status = 'completed') =>
+  `<task-notification>\n<task-id>${taskId}</task-id>\n<status>${status}</status>\n<summary>Background command "pytest" ${status}</summary>\n</task-notification>`
+
+test('a background shell holds the message until it reports back', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+  backgroundShells(on)
+  on('prompt.submit', (_$, e) => ({ text: e.text, origin: e.origin }))
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'run the integration suite', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'pytest tests/integration', run_in_background: true, tool_use_id: 'u1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', "Run 2 is still going. I'll continue when it reports back."))
+  await clock.advance(30_000)
+  expect(seen.sent.length).toBe(0)
+
+  await $.prompt.submit({ text: notification('bg-u1'), origin: { kind: 'task-notification' }, wait: false })
+  await $.turn.start({ text: notification('bg-u1'), turnId: 't2' })
+  await clock.advance(5000)
+  await $.turn.complete(done('t2', 'Integration suite green.'))
+  await clock.advance(3000)
+  expect(seen.sent.length).toBe(1)
+  expect(seen.sent[0]!.body.text).toBe('✅ run_status · Claude Code completed')
+})
+
+test("another task's notification does not end the shell", { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+  backgroundShells(on)
+  on('prompt.submit', (_$, e) => ({ text: e.text, origin: e.origin }))
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'pytest', run_in_background: true, tool_use_id: 'u1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', 'waiting'))
+  await $.prompt.submit({ text: notification('something-else'), origin: { kind: 'task-notification' }, wait: false })
+  await $.turn.start({ text: 'n', turnId: 't2' })
+  await $.turn.complete(done('t2', 'still waiting'))
+  await clock.advance(10_000)
+  expect(seen.sent.length).toBe(0)
+})
+
+test('a background shell Claude stops does not hold the message', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+  backgroundShells(on)
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true, tool_use_id: 'u1' })
+  await clock.advance(90_000)
+  await $.tool.call({ tool: 'TaskStop', task_id: 'bg-u1', tool_use_id: 'u2' })
+  await $.turn.complete(done('t1', 'Stopped the server.'))
+  await clock.advance(3000)
+  expect(seen.sent.length).toBe(1)
+})
+
+test("a subagent's background shell is left to its agent status", { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+  backgroundShells(on)
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'pytest', run_in_background: true, tool_use_id: 'u1', agentId: 'a1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', 'done'))
+  await clock.advance(3000)
+  expect(seen.sent.length).toBe(1)
+})
