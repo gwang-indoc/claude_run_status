@@ -1,7 +1,7 @@
 {
   "name": "busy-dancer",
-  "version": "0.5.1",
-  "description": "Dances above the prompt and runs `caffeinate -d -i` while Claude or any subagent is working, then sends Claude's reply to Telegram when everything is done",
+  "version": "0.5.2",
+  "description": "Dances above the prompt and runs `caffeinate -d -i` while Claude or any subagent is working, then sends a short completed message to Telegram when everything is done",
   "types": "./types/index.d.ts",
   "userConfig": {
     "telegramBotToken": {

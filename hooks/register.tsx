@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, ProcessSpawnChunk, ProcessSpawnResult, Register } from 'claude-code'
 
 import type { BusyView } from '../types'
-import { buildMessages, sendTelegram } from './telegram'
+import { completedMessage, sendTelegram, startedMessage } from './telegram'
 
 const IDLE: BusyView = { isBusy: false, frame: 0, agents: 0, isAwake: false }
 const view = atom({ plugin: 'busy-dancer', key: 'view' } as const, IDLE)
@@ -44,10 +44,10 @@ let telegram = { token: '', chatId: '', minMs: 60_000, notifyStart: true }
 // The session folder's name, which heads the message.
 let project = ''
 // A run is one stretch of busy: from idle to busy and back. `runStart` is when
-// it began (null while idle); `lastReply` the main conversation's latest answer
-// in it (null until there is one).
+// it began (null while idle); `hasReply` whether the main conversation has
+// answered in it. The answer itself is never kept: it is not sent anywhere.
 let runStart: number | null = null
-let lastReply: { answer: string; isAborted: boolean } | null = null
+let hasReply = false
 // When the run was first seen idle (null while busy). The run is over only
 // once idle has held for IDLE_HOLD_MS: between a background agent finishing and
 // Claude's follow-up turn starting nothing is busy, and that is not the end.
@@ -103,7 +103,7 @@ async function pollAgents($: EngineInterface) {
 async function settleRun($: EngineInterface) {
   if (runStart === null) {
     // No run (a reload mid-turn): a reply with no start has nothing to head it.
-    lastReply = null
+    hasReply = false
     return
   }
   const now = await $.clock.now()
@@ -115,14 +115,14 @@ async function settleRun($: EngineInterface) {
   if (now - idleSince < IDLE_HOLD_MS) return
   // The run ended when it went idle, not when the hold ran out.
   const durationMs = idleSince - runStart
-  const reply = lastReply
+  const replied = hasReply
   runStart = null
-  lastReply = null
+  hasReply = false
   idleSince = null
-  if (reply === null || telegram.token === '' || telegram.chatId === '') return
+  if (!replied || telegram.token === '' || telegram.chatId === '') return
   if (durationMs < telegram.minMs) return
   // Not awaited: Telegram being slow or down must never hold the tick.
-  void sendTelegram($, telegram, buildMessages({ project, durationMs, ...reply }))
+  void sendTelegram($, telegram, [completedMessage(project)])
 }
 
 // Reports that Claude Code started: once a session, and only one a person is at.
@@ -132,7 +132,7 @@ async function announceStart($: EngineInterface, isInteractive: boolean) {
   if (await read($, startSent)) return
   await update($, startSent, () => true)
   // Not awaited: Telegram being slow or down must never hold the start.
-  void sendTelegram($, telegram, [`🚀 ${project} · Claude Code started`])
+  void sendTelegram($, telegram, [startedMessage(project)])
 }
 
 async function onTick($: EngineInterface) {
@@ -186,7 +186,7 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
-      lastReply = { answer: e.answer, isAborted: e.isAborted }
+      hasReply = true
       // Count the agents before letting go of the turn: one it started in its
       // last second is not in the polled count yet, and the run isn't over.
       await pollAgents($)
@@ -199,7 +199,7 @@ export const register: Register = (on, options) => {
     mainTurns.clear()
     agents = 0
     runStart = null
-    lastReply = null
+    hasReply = false
     idleSince = null
     stopCaffeinate()
     setStatus($, undefined)

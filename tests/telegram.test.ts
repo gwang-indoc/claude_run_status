@@ -51,7 +51,7 @@ const done = (turnId: string, answer: string, extra: object = {}) => ({
   ...extra,
 })
 
-test("a long run sends Claude's reply when everything is idle", { options: OPTIONS }, async ($, on) => {
+test("a long run sends the completed message, not Claude's reply, when everything is idle", { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on)
   const seen = fakeEngine(on, () => [])
 
@@ -65,7 +65,7 @@ test("a long run sends Claude's reply when everything is idle", { options: OPTIO
   expect(seen.sent.length).toBe(1)
   expect(seen.sent[0]!.url).toBe('https://api.telegram.org/botTEST:TOKEN/sendMessage')
   expect(seen.sent[0]!.body.chat_id).toBe('42')
-  expect(seen.sent[0]!.body.text).toBe('✅ run_status · 1m 30s\n\nAll done.')
+  expect(seen.sent[0]!.body.text).toBe('✅ run_status · Claude Code completed')
   expect(seen.sent[0]!.body.parse_mode).toBeUndefined()
   expect(seen.toasts).toEqual([])
 })
@@ -124,7 +124,7 @@ test('a running subagent holds the message until it is done', { options: OPTIONS
   agents = [agentRow('a1', 'completed')]
   await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
-  expect(seen.sent[0]!.body.text).toBe('✅ run_status · 1m 34s\n\nStarted the agent.')
+  expect(seen.sent[0]!.body.text).toBe('✅ run_status · Claude Code completed')
 })
 
 test('a subagent started during the turn holds the message', { options: OPTIONS }, async ($, on) => {
@@ -155,7 +155,7 @@ test("a subagent's own turn is not the reply", { options: OPTIONS }, async ($, o
   await $.turn.complete(done('sub1', 'sub report', { agentId: 'a1' }))
   await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
-  expect(seen.sent[0]!.body.text.endsWith('main reply')).toBe(true)
+  expect(seen.sent[0]!.body.text).toBe('✅ run_status · Claude Code completed')
 })
 
 test('a run with no main reply sends nothing', { options: OPTIONS }, async ($, on) => {
@@ -186,10 +186,10 @@ test('a later reply is a new run and a new message', { options: OPTIONS }, async
   await $.turn.complete(done('t2', 'second'))
   await clock.advance(3000)
   expect(seen.sent.length).toBe(2)
-  expect(seen.sent[1]!.body.text).toBe('✅ run_status · 1m 30s\n\nsecond')
+  expect(seen.sent[1]!.body.text).toBe('✅ run_status · Claude Code completed')
 })
 
-test('an interrupted turn is marked', { options: OPTIONS }, async ($, on) => {
+test('an interrupted turn sends the same completed message', { options: OPTIONS }, async ($, on) => {
   const clock = mock.clock(on)
   const seen = fakeEngine(on, () => [])
 
@@ -199,7 +199,7 @@ test('an interrupted turn is marked', { options: OPTIONS }, async ($, on) => {
   await $.turn.complete(done('t1', 'partial', { isAborted: true, reason: 'aborted' as const }))
   await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
-  expect(seen.sent[0]!.body.text.startsWith('⏹ run_status')).toBe(true)
+  expect(seen.sent[0]!.body.text).toBe('✅ run_status · Claude Code completed')
 })
 
 test('a refused send raises one toast without the token', { options: OPTIONS }, async ($, on) => {
@@ -228,7 +228,7 @@ test('a network failure raises a toast without the token', { options: OPTIONS },
   expect(seen.toasts).toEqual(['busy-dancer: Telegram send failed (network error)'])
 })
 
-test('a follow-up reply right after an agent finishes is the one reported', { options: OPTIONS }, async ($, on) => {
+test('a follow-up reply right after an agent finishes is one run and one message', { options: OPTIONS }, async ($, on) => {
   // Between a background agent finishing and Claude's follow-up turn starting,
   // nothing is busy for a moment. That gap is not the end of the run.
   const clock = mock.clock(on)
@@ -249,7 +249,7 @@ test('a follow-up reply right after an agent finishes is the one reported', { op
   await clock.advance(3000)
 
   expect(seen.sent.length).toBe(1)
-  expect(seen.sent[0]!.body.text.endsWith('Final report.')).toBe(true)
+  expect(seen.sent[0]!.body.text).toBe('✅ run_status · Claude Code completed')
 })
 
 test('starting Claude Code sends a start message', { options: START_ON }, async ($, on) => {

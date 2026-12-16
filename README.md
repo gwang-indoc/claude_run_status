@@ -5,9 +5,9 @@
 **A Claude Code mod that dances while Claude works, keeps your Mac awake until it's done — and can message you on Telegram when it is.**
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757?style=flat-square)](https://github.com/gwang-indoc/claude_run_status)
-[![Version](https://img.shields.io/badge/version-0.5.1-blue?style=flat-square)](.claude-plugin/plugin.json)
+[![Version](https://img.shields.io/badge/version-0.5.2-blue?style=flat-square)](.claude-plugin/plugin.json)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey?style=flat-square&logo=apple)](#-requirements)
-[![Tests](https://img.shields.io/badge/tests-31%20passing-brightgreen?style=flat-square)](tests/busy.test.ts)
+[![Tests](https://img.shields.io/badge/tests-26%20passing-brightgreen?style=flat-square)](tests/busy.test.ts)
 
 ```
  💃 ♪      Claude is working · 2 subagents · ☕ screen kept awake
@@ -27,7 +27,7 @@
 | 🤖 | **Subagent aware** — counts running subagents, including background ones that outlive the main reply |
 | ☕ | **No more locked screens** — runs `caffeinate -d -i` while busy so the display stays on and the Mac won't idle-sleep |
 | 🧹 | **Cleans up after itself** — the dancer and `caffeinate` both stop within about a second of everything going idle |
-| 📨 | **Telegram message when it's all done** — Claude's final reply on your phone once nothing is left running |
+| 📨 | **Telegram message when it's all done** — a short "completed" note on your phone once nothing is left running |
 | 🪶 | **Zero config to dance** — one install line; Telegram is optional |
 
 ## 📦 Install
@@ -70,13 +70,13 @@ flowchart LR
 
 ## 📨 Telegram
 
-When everything goes idle — the main reply is done and no subagent or background agent is still working — the mod can send Claude's final reply to a Telegram chat:
+When everything goes idle — the main reply is done and no subagent or background agent is still working — the mod can send a short note to a Telegram chat:
 
 ```
-✅ my-project · 4m 12s
-
-All 25 tests pass. I changed …
+✅ my-project · Claude Code completed
 ```
+
+That line is the whole message. Nothing Claude wrote is ever sent to Telegram.
 
 It is off until you fill in two settings. Run `/plugin configure busy-dancer` to set them — the token is a secret, so it does not appear in `/config`; the others do:
 
@@ -93,11 +93,10 @@ Then restart Claude Code.
 
 Good to know:
 
-- The message is the reply of the main conversation. If Claude answers again later because a background agent finished, that is a new run and a new message.
+- A run is reported only if the main conversation replied in it. If Claude answers again later because a background agent finished, that is a new run and a new message.
 - It waits until everything has been idle for two seconds, so the short gap between a background agent finishing and Claude's follow-up reply doesn't count as done.
 - The start message is sent once a session, when a person is at the prompt: not for `claude -p` runs, and not again after `/reload-plugins`.
-- A stopped run is headed `⏹` instead of `✅`.
-- Long replies are split at line breaks into messages of up to 4,000 characters, three at most; the rest is cut with `… (truncated)`.
+- A run you interrupt sends the same message.
 - If Telegram refuses a message you get a small on-screen notice. Claude is never held up by it.
 
 ## 📋 Requirements
@@ -121,7 +120,7 @@ claude plugin test .        # run the tests
 ├── hooks/
 │   ├── hooks.json
 │   ├── register.tsx        # busy tracking, dancer, keep-awake
-│   └── telegram.ts         # message text and the send
+│   └── telegram.ts         # the two message texts and the send
 ├── types/index.d.ts        # state contract
 └── tests/
     ├── busy.test.ts
