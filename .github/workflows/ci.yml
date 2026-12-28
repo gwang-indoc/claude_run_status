@@ -25,7 +25,7 @@ jobs:
       - name: Install Claude Code
         run: npm install -g @anthropic-ai/claude-code && claude --version
       - name: Validate the manifests and hooks
-        run: claude plugin validate .
+        run: claude plugin validate . --profile directory
       - name: Run the tests
         if: ${{ !cancelled() }}
         run: claude plugin test .
