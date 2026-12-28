@@ -2,18 +2,22 @@
 
 Date: 2026-12-15 · Size: small change (one module, one manifest, tests, README)
 
+Updated 2026-12-28 to match the code. The first version (0.4.0) sent Claude's
+final reply, split over up to three messages, with a 60-second threshold. Now
+only fixed texts are sent, a message also marks the session's start, background
+shells count as work, and the threshold is 300 seconds.
+
 ## Intent
 
 When a Claude Code run is completely finished — the main reply is done and no
-background agent or subagent is still working — send a Telegram message with
-what Claude wrote, so the run can be left unattended and its result read on a
-phone.
+background agent, subagent or background shell still counts as working — send a
+short Telegram message, so the run can be left unattended. A similar message
+says when a session starts.
 
 ## Goals
 
-- One Telegram message (or a few, for a long reply) per finish.
-- The message carries the project folder name, how long the run took, and
-  Claude's final reply.
+- One Telegram message per finish, and one per session start.
+- The message carries the project folder name and a fixed text, nothing else.
 - The bot token and chat ID live in the plugin's settings on the user's
   machine, never in the repo.
 
@@ -21,11 +25,12 @@ phone.
 
 - No replies from Telegram back into Claude Code.
 - No per-subagent messages; only the "everything is idle" moment counts.
-- No Markdown/HTML formatting of the reply: plain text, so nothing in Claude's
-  output can break Telegram's parser.
+- No Markdown/HTML formatting: plain text, so nothing in a folder name can
+  break Telegram's parser.
 
 ## Anti-goals
 
+- Anything Claude wrote being sent to Telegram.
 - The token appearing in git, in logs, in a toast or in an error message.
 - A Telegram failure delaying, blocking or interrupting Claude.
 - A message for every five-second answer while the user is at the keyboard.
@@ -33,15 +38,13 @@ phone.
 ## Constraints
 
 - The repo is pushed to GitHub; the token must stay out of it.
-- Telegram caps one message at 4,096 characters.
 - Module state is lost on a hot reload; a reload mid-run may lose that run's
   message. Accepted.
 
 ## Approaches
 
 1. **Inside the busy-dancer mod, at its existing busy → idle edge (chosen).**
-   The mod already knows the exact moment everything is idle, already sees the
-   main turn's final text (`turn.complete`'s `answer`) and can call
+   The mod already knows the exact moment everything is idle and can call
    `$.http.fetch`. No new process, no new install step. Settings come from
    `userConfig` in `plugin.json`, where a `sensitive` field is kept in secure
    storage.
@@ -61,25 +64,26 @@ without duplicating logic.
 - **Idle must hold:** the run is over only once idle has held for 2 seconds;
   busy again inside that window continues the same run. The duration is
   measured to the moment idle began. (Added after review: an agent finishing
-  just before Claude's follow-up turn would otherwise report the stale reply.)
-- **Reply:** the `answer` of the most recent main-conversation `turn.complete`
-  (no `agentId`) during the run. Subagent turns are ignored. If Claude replies
-  again later because a background agent finished, that is a new run and a new
-  message.
+  just before Claude's follow-up turn would otherwise end the run early.)
+- **Background shells:** a shell the main conversation left running holds the
+  run open until it reports back, Claude stops it, or it has run for
+  `backgroundShellMaxMinutes` (default 30; 0 = no limit). A subagent held
+  `waiting` that long is let go too.
+- **Reply required:** a run is reported only if the main conversation completed
+  a turn (`turn.complete` with no `agentId`) in it. Subagent turns are ignored,
+  and the reply's text is never kept. If Claude replies again later because a
+  background agent finished, that is a new run and a new message.
 - **Threshold:** send only when the run lasted at least `telegramMinSeconds`
-  (default 60; 0 = always).
-- **Message:** plain text.
+  (default 300; 0 = always). A value that is not a number counts as 300.
+- **Message:** one line of plain text, the same for an interrupted run.
 
   ```
-  ✅ run_status · 4m 12s
-
-  <Claude's final reply>
+  ✅ run_status · Claude Code completed
   ```
 
-  An empty reply reads `(no reply text)`. An interrupted turn is headed `⏹`
-  instead of `✅`.
-- **Long replies:** split into chunks of at most 4,000 characters, preferring
-  a line break; at most 3 messages; anything beyond ends with `… (truncated)`.
+- **Start message:** `🚀 run_status · Claude Code started`, once a session, only
+  when a person is at the prompt, and not again after a reload. Turned off with
+  `telegramNotifyStart`.
 - **Not configured:** with no token or no chat ID the feature is silent and
   makes no request.
 - **Failure:** a rejected or failed request raises one toast
@@ -93,18 +97,14 @@ without duplicating logic.
 | --- | --- | --- | --- |
 | `telegramBotToken` | string, sensitive | — | from @BotFather |
 | `telegramChatId` | string | — | the chat to message |
-| `telegramMinSeconds` | number | 60 | 0 = every finish |
+| `telegramMinSeconds` | number | 300 | 0 = every finish |
+| `telegramNotifyStart` | boolean | true | the start message |
+| `backgroundShellMaxMinutes` | number | 30 | 0 = no limit |
 
 None is required, so the mod still loads with nothing set.
 
-## Left to the builder
-
-- Exact names of helpers and where the splitting function lives (exported, so
-  it can be tested directly).
-- Duration formatting (`45s`, `4m 12s`, `1h 03m`).
-- README section and version bump (0.3.4 → 0.4.0).
-
 ## Setup after the build
 
-The token goes into the plugin's settings through `/config`. The chat ID is
-found by sending the bot any message and reading `getUpdates` once.
+The token goes in through `/plugin configure busy-dancer`; being a secret, it
+does not appear in `/config`. The chat ID is found by sending the bot any
+message and reading `getUpdates` once.

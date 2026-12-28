@@ -49,9 +49,12 @@ let statusText: string | undefined | null = null
 let caffeinate: Child | null = null
 let stopTimer: (() => void) | null = null
 
+// The default of telegramMinSeconds in plugin.json, also used when the setting
+// is not a number.
+const DEFAULT_MIN_SECONDS = 300
 // Telegram: where a finished run is reported, from the plugin's settings.
 // An empty token or chat ID turns it off.
-let telegram = { token: '', chatId: '', minMs: 60_000, notifyStart: true }
+let telegram = { token: '', chatId: '', minMs: DEFAULT_MIN_SECONDS * 1000, notifyStart: true }
 // The session folder's name, which heads the message.
 let project = ''
 // A run is one stretch of busy: from idle to busy and back. `runStart` is when
@@ -198,11 +201,11 @@ async function onTick($: EngineInterface) {
 }
 
 export const register: Register = (on, options) => {
-  const minSeconds = Number(options.telegramMinSeconds ?? 300)
+  const minSeconds = Number(options.telegramMinSeconds ?? DEFAULT_MIN_SECONDS)
   telegram = {
     token: String(options.telegramBotToken ?? '').trim(),
     chatId: String(options.telegramChatId ?? '').trim(),
-    minMs: (Number.isFinite(minSeconds) ? minSeconds : 60) * 1000,
+    minMs: (Number.isFinite(minSeconds) ? minSeconds : DEFAULT_MIN_SECONDS) * 1000,
     notifyStart: options.telegramNotifyStart !== false,
   }
   const maxMinutes = Number(options.backgroundShellMaxMinutes ?? 30)
