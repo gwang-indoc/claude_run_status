@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { AgentInfo, EngineInterface, HttpResponse, On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
+import type { AgentInfo, HttpResponse, On } from 'claude-code'
 
 type Sent = { url: string; body: { chat_id: string; text: string; parse_mode?: string } }
 type Seen = { sent: Sent[]; toasts: string[] }
@@ -386,7 +387,7 @@ test("a subagent's background shell is left to its agent status", { options: OPT
 })
 
 // Starts a run whose turn leaves one background shell behind, `u1`.
-async function runLeavingShell($: EngineInterface, clock: { advance(ms: number): Promise<unknown> }, command: string) {
+async function runLeavingShell($: Engine, clock: { advance(ms: number): Promise<unknown> }, command: string) {
   await $.session.start(SESSION)
   await $.turn.start({ text: 'go', turnId: 't1' })
   await $.tool.call({ tool: 'Bash', command, run_in_background: true, tool_use_id: 'u1' })
