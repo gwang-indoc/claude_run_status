@@ -150,3 +150,20 @@ test('a subagent turn does not keep the dancer going once the agent is done', as
   expect(spawns.live).toBe(0)
   expect(spawns.status.at(-1)).toBeUndefined()
 })
+
+test('a background shell keeps the screen awake, but one that never finishes only for 30 minutes', async ($, on) => {
+  const clock = mock.clock(on)
+  const spawns = fakeEngine(on, () => [])
+  on('tool.call', () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'bg1' } }) as never)
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'start the server', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true, tool_use_id: 'u1' })
+  await $.turn.complete({ answer: 'ok', durationMs: 10, isAborted: false, turnId: 't1', reason: 'answer' })
+  await clock.advance(29 * 60_000)
+  expect(spawns.live).toBe(1)
+
+  await clock.advance(2 * 60_000)
+  expect(spawns.live).toBe(0)
+  expect(spawns.argv.length).toBe(1)
+})

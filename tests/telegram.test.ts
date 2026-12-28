@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 import type { AgentInfo, HttpResponse, On } from 'claude-code'
 
 type Sent = { url: string; body: { chat_id: string; text: string; parse_mode?: string } }
@@ -42,6 +43,7 @@ function agentRow(id: string, status: AgentInfo['status']): AgentInfo {
 const OPTIONS = { telegramBotToken: 'TEST:TOKEN', telegramChatId: '42', telegramMinSeconds: 60, telegramNotifyStart: false }
 const START_ON = { ...OPTIONS, telegramNotifyStart: true }
 const SESSION = { cwd: '/Users/me/run_status', surface: 'terminal' as const, isInteractive: true }
+const MINUTE = 60_000
 const done = (turnId: string, answer: string, extra: object = {}) => ({
   answer,
   durationMs: 10,
@@ -382,4 +384,100 @@ test("a subagent's background shell is left to its agent status", { options: OPT
   await $.turn.complete(done('t1', 'done'))
   await clock.advance(3000)
   expect(seen.sent.length).toBe(1)
+})
+
+// Starts a run whose turn leaves one background shell behind, `u1`.
+async function runLeavingShell($: Engine, clock: { advance(ms: number): Promise<unknown> }, command: string) {
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command, run_in_background: true, tool_use_id: 'u1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', 'Started it.'))
+}
+
+test('a shell that never finishes stops holding the message after 30 minutes', { options: OPTIONS }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+  backgroundShells(on)
+
+  await runLeavingShell($, clock, 'npm run dev')
+  await clock.advance(28 * MINUTE)
+  expect(seen.sent.length).toBe(0)
+
+  await clock.advance(MINUTE)
+  expect(seen.sent.length).toBe(1)
+  expect(seen.sent[0]!.body.text).toBe('✅ run_status · Claude Code completed')
+
+  // Still running, but it no longer holds back later runs, nor repeats the message.
+  await $.turn.start({ text: 'more', turnId: 't2' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t2', 'second'))
+  await clock.advance(3000)
+  expect(seen.sent.length).toBe(2)
+  await clock.advance(5 * MINUTE)
+  expect(seen.sent.length).toBe(2)
+})
+
+test('each shell has its own limit', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+  backgroundShells(on)
+
+  await runLeavingShell($, clock, 'npm run dev')
+  await $.turn.start({ text: 'now test it', turnId: 't2' })
+  await clock.advance(2 * MINUTE)
+  await $.tool.call({ tool: 'Bash', command: 'pytest', run_in_background: true, tool_use_id: 'u2' })
+  await $.turn.complete(done('t2', 'Tests are running.'))
+  // The server is past its limit here; the tests, started later, are not.
+  await clock.advance(3 * MINUTE)
+  expect(seen.sent.length).toBe(0)
+  await clock.advance(3 * MINUTE)
+  expect(seen.sent.length).toBe(1)
+})
+
+test('a reload does not restart the limit', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+  backgroundShells(on)
+
+  await runLeavingShell($, clock, 'npm run dev')
+  await clock.advance(2 * MINUTE)
+  await $.session.start(SESSION)
+  await clock.advance(2 * MINUTE)
+  expect(seen.sent.length).toBe(1)
+})
+
+test('a limit of 0 waits for a shell however long it runs', { options: { ...OPTIONS, backgroundShellMaxMinutes: 0 } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+  backgroundShells(on)
+
+  await runLeavingShell($, clock, 'pytest tests/integration')
+  await clock.advance(60 * MINUTE)
+  expect(seen.sent.length).toBe(0)
+})
+
+test('a subagent waiting on a shell that never finishes stops holding the message', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [agentRow('a1', 'waiting')])
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(90_000)
+  await $.turn.complete(done('t1', 'The agent started the server.'))
+  await clock.advance(3 * MINUTE)
+  expect(seen.sent.length).toBe(0)
+  await clock.advance(MINUTE)
+  expect(seen.sent.length).toBe(1)
+})
+
+test('a running subagent has no limit', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [agentRow('a1', 'running')])
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(done('t1', 'Started the agent.'))
+  await clock.advance(20 * MINUTE)
+  expect(seen.sent.length).toBe(0)
 })
