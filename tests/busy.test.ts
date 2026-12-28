@@ -1,11 +1,14 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, On, RenderPropsOf } from 'claude-code'
 
+// How the fake caffeinate ends: by running until stopped (undefined), by
+// failing to start (an Error), or by exiting at once with this result.
+type Ending = Error | { code: number | null; signal: 'SIGTERM' | null } | undefined
 type Spawns = { argv: string[][]; live: number; status: (string | undefined)[] }
 
 // Beneath the plugin, the engine's side: a session, turns, and a fake
 // caffeinate that runs until the plugin leaves its loop.
-function fakeEngine(on: On, agents: () => AgentInfo[]): Spawns {
+function fakeEngine(on: On, agents: () => AgentInfo[], ending: () => Ending = () => undefined): Spawns {
   const spawns: Spawns = { argv: [], live: 0, status: [] }
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
@@ -17,6 +20,9 @@ function fakeEngine(on: On, agents: () => AgentInfo[]): Spawns {
   })
   on('process.spawn', async function* (_$, e, next) {
     spawns.argv.push([...e.argv])
+    const end = ending()
+    if (end instanceof Error) throw end
+    if (end !== undefined) return { value: end }
     spawns.live += 1
     try {
       await new Promise<void>(resolve => {
@@ -166,4 +172,53 @@ test('a background shell keeps the screen awake, but one that never finishes onl
   await clock.advance(2 * 60_000)
   expect(spawns.live).toBe(0)
   expect(spawns.argv.length).toBe(1)
+})
+
+const FAILURES: [string, Ending][] = [
+  ['cannot start', new Error('spawn caffeinate ENOENT')],
+  ['exits at once with an error', { code: 127, signal: null }],
+]
+for (const [what, failure] of FAILURES) {
+  test(`a caffeinate that ${what} is tried once a run, and the dancer goes on`, async ($, on) => {
+    const clock = mock.clock(on)
+    let ending: Ending = failure
+    const spawns = fakeEngine(on, () => [], () => ending)
+
+    await $.session.start(SESSION)
+    await $.turn.start({ text: 'hi', turnId: 't1' })
+    await clock.advance(10_000)
+    expect(spawns.argv.length).toBe(1)
+
+    const ui = await $.ui.mount({ plugin: 'busy-dancer', surface: 'terminal', component: 'AbovePrompt', props: BAND_PROPS })
+    expect(await ui.find({ type: 'Text', text: /💃/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /Claude is working$/ })).toBeDefined()
+    await ui.unmount()
+
+    await $.turn.complete({ answer: 'ok', durationMs: 10, isAborted: false, turnId: 't1', reason: 'answer' })
+    await clock.advance(1000)
+    expect(spawns.argv.length).toBe(1)
+
+    // The next run tries again, so a passing failure does not last the session.
+    ending = undefined
+    await $.turn.start({ text: 'more', turnId: 't2' })
+    await clock.advance(1000)
+    expect(spawns.argv.length).toBe(2)
+    expect(spawns.live).toBe(1)
+  })
+}
+
+test('a caffeinate killed from outside is started again', async ($, on) => {
+  const clock = mock.clock(on)
+  let ending: Ending = { code: null, signal: 'SIGTERM' }
+  const spawns = fakeEngine(on, () => [], () => {
+    const now = ending
+    ending = undefined
+    return now
+  })
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await clock.advance(1000)
+  expect(spawns.argv.length).toBe(2)
+  expect(spawns.live).toBe(1)
 })

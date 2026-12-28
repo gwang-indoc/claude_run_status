@@ -47,6 +47,10 @@ let bandRows = 1
 // line across a reload, so a fresh load can't assume it holds nothing.
 let statusText: string | undefined | null = null
 let caffeinate: Child | null = null
+// caffeinate could not run (Linux and Windows have none). The tick would start
+// it again four times a second, so it is left alone until everything goes idle:
+// one try for each stretch of work.
+let caffeinateFailed = false
 let stopTimer: (() => void) | null = null
 
 // Telegram: where a finished run is reported, from the plugin's settings.
@@ -65,23 +69,38 @@ let hasReply = false
 let idleSince: number | null = null
 const IDLE_HOLD_MS = 2000
 
+function caffeinateDown($: EngineInterface, reason: string) {
+  caffeinate = null
+  caffeinateFailed = true
+  $.ui.log(`busy-dancer: caffeinate failed: ${reason}`, { to: 'debug' })
+}
+
 async function drain($: EngineInterface, child: Child) {
   // The loop is the child's life: drain it until it exits or we return() it.
+  // Once we have let go of it (caffeinate !== child), how it ended is no matter.
   try {
-    for await (const _ of child) {
-      // caffeinate writes nothing
-    }
+    let step = await child.next()
+    // caffeinate writes nothing
+    while (!step.done) step = await child.next()
+    if (caffeinate !== child) return
+    // Killed from outside (`pkill caffeinate`): it does work here, so the next
+    // tick starts another. Ending by itself means it can't do its job.
+    if (step.value?.signal) caffeinate = null
+    else caffeinateDown($, `exit code ${step.value?.code}`)
   } catch (err) {
-    $.ui.log(`busy-dancer: caffeinate failed: ${String(err)}`, { to: 'debug' })
-  } finally {
-    if (caffeinate === child) caffeinate = null
+    if (caffeinate === child) caffeinateDown($, String(err))
   }
 }
 
 function startCaffeinate($: EngineInterface) {
-  const child: Child = $.process.spawn({ argv: CAFFEINATE })
-  caffeinate = child
-  void drain($, child)
+  try {
+    const child: Child = $.process.spawn({ argv: CAFFEINATE })
+    caffeinate = child
+    void drain($, child)
+  } catch (err) {
+    // Must not reach the tick: the dancer goes on without keep-awake.
+    caffeinateDown($, String(err))
+  }
 }
 
 function stopCaffeinate() {
@@ -187,8 +206,11 @@ async function onTick($: EngineInterface) {
   } else {
     await settleRun($)
   }
-  if (isBusy && caffeinate === null) startCaffeinate($)
-  if (!isBusy && caffeinate !== null) stopCaffeinate()
+  if (isBusy && caffeinate === null && !caffeinateFailed) startCaffeinate($)
+  if (!isBusy) {
+    caffeinateFailed = false
+    if (caffeinate !== null) stopCaffeinate()
+  }
 
   const current = await read($, view)
   if (!isBusy && !current.isBusy) return setStatus($, undefined)
