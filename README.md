@@ -5,9 +5,9 @@
 **A Claude Code mod that dances while Claude works, keeps your Mac awake until it's done — and can message you on Telegram when it is.**
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757?style=flat-square)](https://github.com/gwang-indoc/claude_run_status)
-[![Version](https://img.shields.io/badge/version-0.5.2-blue?style=flat-square)](.claude-plugin/plugin.json)
+[![Version](https://img.shields.io/badge/version-0.6.1-blue?style=flat-square)](.claude-plugin/plugin.json)
 [![Platform](https://img.shields.io/badge/platform-macOS-lightgrey?style=flat-square&logo=apple)](#-requirements)
-[![Tests](https://img.shields.io/badge/tests-26%20passing-brightgreen?style=flat-square)](tests/busy.test.ts)
+[![Tests](https://img.shields.io/badge/tests-37%20passing-brightgreen?style=flat-square)](tests/busy.test.ts)
 
 ```
  💃 ♪      Claude is working · 2 subagents · ☕ screen kept awake
@@ -65,13 +65,14 @@ flowchart LR
 
 - **Main conversation** — busy from the moment a turn starts until it completes, whether answered, interrupted or errored.
 - **Subagents** — the agent list is checked once a second; any agent that is `pending`, `running` or `waiting` (held on a background shell or its own subagents) counts.
-- **Background shells** — a command Claude runs in the background (an integration suite, a long build) keeps the run going until its notification reports back, or until Claude stops it. While one runs, Claude may say "I'll continue when it reports back": that is not the end.
+- **Background shells** — a command Claude runs in the background (an integration suite, a long build) keeps the run going until its notification reports back, or until Claude stops it, for up to 30 minutes. While one runs, Claude may say "I'll continue when it reports back": that is not the end.
+- **Shells that never finish** — a dev server or a watcher never reports back, and nothing marks it as different from a long build. So a background shell still running after 30 minutes stops counting as work: the Mac may sleep and the completed message goes out, while the shell itself keeps running. A subagent held waiting that long is let go too. If your builds or test suites take longer, raise **Longest wait for a background shell (minutes)** in `/config`; `0` waits however long it takes.
 - **Short terminals** — when the band above the prompt has no room (a short window with a tall status line), the dancer shows on the line under the prompt instead.
 - **Keep-awake** — `caffeinate -d -i` starts the moment anything is busy (`-d` keeps the display on, `-i` prevents idle sleep). It stops when everything goes idle, when the mod reloads, or when the session ends.
 
 ## 📨 Telegram
 
-When everything goes idle — the main reply is done and no subagent, background agent or background shell is still working — the mod can send a short note to a Telegram chat:
+When everything goes idle — the main reply is done and no subagent, background agent or background shell still counts as working — the mod can send a short note to a Telegram chat:
 
 ```
 ✅ my-project · Claude Code completed

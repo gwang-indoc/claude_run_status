@@ -1,9 +1,15 @@
 {
   "name": "busy-dancer",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Dances above the prompt and runs `caffeinate -d -i` while Claude or any subagent is working, then sends a short completed message to Telegram when everything is done",
   "types": "./types/index.d.ts",
   "userConfig": {
+    "backgroundShellMaxMinutes": {
+      "type": "number",
+      "title": "Longest wait for a background shell (minutes)",
+      "description": "A background command still running after this long, such as a dev server, no longer counts as work. 0 waits however long it takes.",
+      "default": 30
+    },
     "telegramBotToken": {
       "type": "string",
       "title": "Telegram bot token",

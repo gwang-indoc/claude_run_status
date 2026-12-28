@@ -31,8 +31,14 @@ type Child = AsyncGenerator<ProcessSpawnChunk, ProcessSpawnResult>
 // (with agentId); those are left to agent.list, or they'd never be removed.
 const mainTurns = new Set<string>()
 let agents = 0
+// When each subagent now `waiting` was first seen so, by agent id.
+let waitingSince = new Map<string, number>()
 // A copy of shellsAtom, read every tick; session.start reloads it.
 let shells: BackgroundShell[] = []
+// How long a background shell counts as work. Nothing tells a dev server, which
+// never reports back, from a long build, which will; so each gets this long and
+// is then taken for one that stays up. Infinity (a setting of 0) never gives up.
+let shellMaxMs = 30 * 60_000
 let tick = 0
 // Rows the band last had. A short terminal with a tall status line leaves it
 // none, and the engine then draws nothing: the dancer moves to the status line.
@@ -96,6 +102,15 @@ async function endShellsNamedIn($: EngineInterface, text: string) {
   if (left.length !== shells.length) await setShells($, left)
 }
 
+// Lets go of the shells that have run past the limit. They keep running; only
+// the wait for them ends.
+async function expireShells($: EngineInterface) {
+  if (shells.length === 0) return
+  const now = await $.clock.now()
+  const left = shells.filter(s => now - s.startedAt < shellMaxMs)
+  if (left.length !== shells.length) await setShells($, left)
+}
+
 function label(v: BusyView) {
   const who = v.agents > 0 ? ` · ${v.agents} subagent${v.agents === 1 ? '' : 's'}` : ''
   const sh = v.shells > 0 ? ` · ${v.shells} background shell${v.shells === 1 ? '' : 's'}` : ''
@@ -111,7 +126,14 @@ function setStatus($: EngineInterface, text: string | undefined) {
 
 async function pollAgents($: EngineInterface) {
   try {
-    agents = (await $.agent.list()).filter(a => BUSY_AGENT.has(a.status)).length
+    const busy = (await $.agent.list()).filter(a => BUSY_AGENT.has(a.status))
+    const now = await $.clock.now()
+    // A subagent can wait on a shell that never finishes too, so waiting has the
+    // same limit. Subagents it waits on are in the list themselves.
+    const since = new Map<string, number>()
+    for (const a of busy) if (a.status === 'waiting') since.set(a.id, waitingSince.get(a.id) ?? now)
+    waitingSince = since
+    agents = busy.filter(a => now - (since.get(a.id) ?? now) < shellMaxMs).length
   } catch {
     // keep the last count
   }
@@ -156,6 +178,7 @@ async function announceStart($: EngineInterface, isInteractive: boolean) {
 async function onTick($: EngineInterface) {
   tick += 1
   if (tick % AGENT_POLL_EVERY === 0) await pollAgents($)
+  await expireShells($)
 
   const isBusy = mainTurns.size > 0 || agents > 0 || shells.length > 0
   if (isBusy) {
@@ -182,11 +205,15 @@ export const register: Register = (on, options) => {
     minMs: (Number.isFinite(minSeconds) ? minSeconds : 60) * 1000,
     notifyStart: options.telegramNotifyStart !== false,
   }
+  const maxMinutes = Number(options.backgroundShellMaxMinutes ?? 30)
+  shellMaxMs = maxMinutes === 0 ? Infinity : (maxMinutes > 0 ? maxMinutes : 30) * 60_000
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     project = e.cwd.split('/').filter(Boolean).at(-1) ?? e.cwd
-    shells = await read($, shellsAtom)
+    // A shell kept by a version that did not record its start counts from now.
+    const now = await $.clock.now()
+    shells = (await read($, shellsAtom)).map(s => ({ ...s, startedAt: s.startedAt ?? now }))
     stopTimer?.()
     const timer = $.clock.every(TICK_MS, () => void onTick($))
     stopTimer = () => timer.cancel()
@@ -215,14 +242,15 @@ export const register: Register = (on, options) => {
   })
 
   // A Bash call of the main conversation left running in the background: the
-  // run is not over until it reports back. A subagent's own shells are already
+  // run is not over until it reports back or outlasts shellMaxMs. A subagent's own shells are already
   // in its `waiting` status.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const ran = await next(e)
     const out = ran.result as { backgroundTaskId?: unknown; backgroundEndsWithFinalResponse?: unknown } | undefined
     const taskId = out?.backgroundTaskId
     if (e.agentId === undefined && typeof taskId === 'string' && taskId !== '' && out?.backgroundEndsWithFinalResponse !== true) {
-      if (!shells.some(s => s.taskId === taskId)) await setShells($, [...shells, { taskId, toolUseId: e.tool_use_id ?? '' }])
+      const startedAt = await $.clock.now()
+      if (!shells.some(s => s.taskId === taskId)) await setShells($, [...shells, { taskId, toolUseId: e.tool_use_id ?? '', startedAt }])
     }
     return ran
   })
@@ -245,6 +273,7 @@ export const register: Register = (on, options) => {
   on('session.end', async ($, e, next) => {
     mainTurns.clear()
     agents = 0
+    waitingSince.clear()
     await setShells($, [])
     runStart = null
     hasReply = false
