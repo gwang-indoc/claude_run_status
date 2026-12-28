@@ -1,5 +1,7 @@
 # Telegram Finish Message Implementation Plan
 
+> **Historical.** This is the plan for the first version (0.4.0), kept as it was carried out. Since then the message no longer carries Claude's reply, and the default threshold is 300 seconds. The [design doc](../specs/2026-12-15-telegram-notify-design.md) describes the current behaviour.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** When the busy-dancer mod goes from busy to idle, send Claude's final reply to a Telegram chat.

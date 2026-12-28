@@ -96,6 +96,24 @@ test('a threshold of 0 reports every finish', { options: { ...OPTIONS, telegramM
   expect(seen.sent.length).toBe(1)
 })
 
+test('a threshold that is not a number falls back to 300 seconds', { options: { ...OPTIONS, telegramMinSeconds: 'soon' } }, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = fakeEngine(on, () => [])
+
+  await $.session.start(SESSION)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await clock.advance(299_000)
+  await $.turn.complete(done('t1', 'just short of it'))
+  await clock.advance(3000)
+  expect(seen.sent.length).toBe(0)
+
+  await $.turn.start({ text: 'more', turnId: 't2' })
+  await clock.advance(301_000)
+  await $.turn.complete(done('t2', 'just past it'))
+  await clock.advance(3000)
+  expect(seen.sent.length).toBe(1)
+})
+
 for (const missing of ['telegramBotToken', 'telegramChatId'] as const) {
   test(`nothing is sent without ${missing}`, { options: { ...OPTIONS, [missing]: '' } }, async ($, on) => {
     const clock = mock.clock(on)
