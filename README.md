@@ -159,6 +159,10 @@ The dancer would, but keep-awake relies on macOS's `caffeinate`, so it's macOS o
 
 </details>
 
+## 📄 License
+
+[MIT](LICENSE)
+
 ---
 
 <div align="center">

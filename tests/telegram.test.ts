@@ -44,6 +44,9 @@ const OPTIONS = { telegramBotToken: 'TEST:TOKEN', telegramChatId: '42', telegram
 const START_ON = { ...OPTIONS, telegramNotifyStart: true }
 const SESSION = { cwd: '/Users/me/run_status', surface: 'terminal' as const, isInteractive: true }
 const MINUTE = 60_000
+// Every simulated second takes real time, about 20 ms on a CI runner, so a test
+// that moves the clock by many minutes needs more than the default 5 seconds.
+const LONG_CLOCK = 180_000
 const done = (turnId: string, answer: string, extra: object = {}) => ({
   answer,
   durationMs: 10,
@@ -395,7 +398,7 @@ async function runLeavingShell($: Engine, clock: { advance(ms: number): Promise<
   await $.turn.complete(done('t1', 'Started it.'))
 }
 
-test('a shell that never finishes stops holding the message after 30 minutes', { options: OPTIONS }, async ($, on) => {
+test('a shell that never finishes stops holding the message after 30 minutes', { options: OPTIONS, timeoutMs: LONG_CLOCK }, async ($, on) => {
   const clock = mock.clock(on)
   const seen = fakeEngine(on, () => [])
   backgroundShells(on)
@@ -418,7 +421,7 @@ test('a shell that never finishes stops holding the message after 30 minutes', {
   expect(seen.sent.length).toBe(2)
 })
 
-test('each shell has its own limit', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 } }, async ($, on) => {
+test('each shell has its own limit', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 }, timeoutMs: LONG_CLOCK }, async ($, on) => {
   const clock = mock.clock(on)
   const seen = fakeEngine(on, () => [])
   backgroundShells(on)
@@ -435,7 +438,7 @@ test('each shell has its own limit', { options: { ...OPTIONS, backgroundShellMax
   expect(seen.sent.length).toBe(1)
 })
 
-test('a reload does not restart the limit', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 } }, async ($, on) => {
+test('a reload does not restart the limit', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 }, timeoutMs: LONG_CLOCK }, async ($, on) => {
   const clock = mock.clock(on)
   const seen = fakeEngine(on, () => [])
   backgroundShells(on)
@@ -447,7 +450,7 @@ test('a reload does not restart the limit', { options: { ...OPTIONS, backgroundS
   expect(seen.sent.length).toBe(1)
 })
 
-test('a limit of 0 waits for a shell however long it runs', { options: { ...OPTIONS, backgroundShellMaxMinutes: 0 } }, async ($, on) => {
+test('a limit of 0 waits for a shell however long it runs', { options: { ...OPTIONS, backgroundShellMaxMinutes: 0 }, timeoutMs: LONG_CLOCK }, async ($, on) => {
   const clock = mock.clock(on)
   const seen = fakeEngine(on, () => [])
   backgroundShells(on)
@@ -457,7 +460,7 @@ test('a limit of 0 waits for a shell however long it runs', { options: { ...OPTI
   expect(seen.sent.length).toBe(0)
 })
 
-test('a subagent waiting on a shell that never finishes stops holding the message', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 } }, async ($, on) => {
+test('a subagent waiting on a shell that never finishes stops holding the message', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 }, timeoutMs: LONG_CLOCK }, async ($, on) => {
   const clock = mock.clock(on)
   const seen = fakeEngine(on, () => [agentRow('a1', 'waiting')])
 
@@ -471,7 +474,7 @@ test('a subagent waiting on a shell that never finishes stops holding the messag
   expect(seen.sent.length).toBe(1)
 })
 
-test('a running subagent has no limit', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 } }, async ($, on) => {
+test('a running subagent has no limit', { options: { ...OPTIONS, backgroundShellMaxMinutes: 5 }, timeoutMs: LONG_CLOCK }, async ($, on) => {
   const clock = mock.clock(on)
   const seen = fakeEngine(on, () => [agentRow('a1', 'running')])
 

@@ -36,6 +36,9 @@ function agentRow(id: string, status: AgentInfo['status']): AgentInfo {
 }
 
 const SESSION = { cwd: '/tmp', surface: 'terminal' as const, isInteractive: true }
+// Every simulated second takes real time, about 20 ms on a CI runner, so a test
+// that moves the clock by many minutes needs more than the default 5 seconds.
+const LONG_CLOCK = 180_000
 const BAND_PROPS = { hasSurvey: false, isWorking: true, maxRows: 10, bodyColumns: 80 } as unknown as RenderPropsOf['AbovePrompt']
 
 test('a main turn dances and keeps the screen awake until it completes', async ($, on) => {
@@ -151,7 +154,7 @@ test('a subagent turn does not keep the dancer going once the agent is done', as
   expect(spawns.status.at(-1)).toBeUndefined()
 })
 
-test('a background shell keeps the screen awake, but one that never finishes only for 30 minutes', async ($, on) => {
+test('a background shell keeps the screen awake, but one that never finishes only for 30 minutes', { timeoutMs: LONG_CLOCK }, async ($, on) => {
   const clock = mock.clock(on)
   const spawns = fakeEngine(on, () => [])
   on('tool.call', () => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'bg1' } }) as never)
